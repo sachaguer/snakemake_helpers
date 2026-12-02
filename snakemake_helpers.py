@@ -1,3 +1,4 @@
+import inspect
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -52,7 +53,12 @@ def get_jupyter_preamble(
 ):
     job = get_job(target, workdir, snakefile, **config_kwargs)
     scriptdir = os.path.join(workdir, "workflow/scripts")
-    notebook = snakemake.notebook.PythonJupyterNotebook(
+    notebook_class = snakemake.notebook.PythonJupyterNotebook
+    notebook_kwargs = {}
+    if "runtime_paths" in inspect.signature(notebook_class).parameters:
+        notebook_kwargs["runtime_paths"] = []
+
+    notebook = notebook_class(
         snakemake.sourcecache.GenericSourceFile(
             os.path.join("file://" + scriptdir, "foo.ipynb")
         ),
@@ -79,11 +85,12 @@ def get_jupyter_preamble(
         None,
         None,
         False,
+        **notebook_kwargs,
     )
     return notebook.get_preamble()
 
 
-def snakemake_interactive(f, workdir=".", snakefile="workflow/Snakefile", **config):
+def snakemake_interactive(f, workdir="../../", snakefile="workflow/Snakefile", **config):
     preamble = get_jupyter_preamble(f, workdir, snakefile, **config)
 
     d = {}
