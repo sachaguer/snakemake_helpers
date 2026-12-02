@@ -7,7 +7,6 @@ name = "snakemake_helpers"
 version = "0.1"
 description = "Helpers for interactive Snakemake workflows"
 dependencies = [
-    "nest-asyncio",
     "snakemake",
 ]
 

@@ -1,11 +1,8 @@
 import os
-
-import nest_asyncio
-import snakemake
-
-nest_asyncio.apply()
-
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import snakemake
 
 from snakemake.api import (
     DAGSettings,
@@ -16,43 +13,43 @@ from snakemake.api import (
 )
 
 
+def _get_job(target, snakefile, cores):
+    with SnakemakeApi(
+        OutputSettings(
+            verbose=False,
+            show_failed_logs=True,
+        ),
+    ) as snakemake_api:
+        workflow_api = snakemake_api.workflow(
+            storage_settings=StorageSettings(),
+            resource_settings=ResourceSettings(cores, max_threads=cores),
+            snakefile=Path(snakefile),
+        )
+        dag_api = workflow_api.dag(DAGSettings(targets=[target]))
+        dag_api.summary()
+
+        # Go on by calling methods of the dag api.
+
+        # snakemake.logging.logger.setup_logfile()
+
+    return workflow_api._workflow.persistence.dag.targetjobs.pop()
+
+
 def get_job(target, workdir, snakefile, **config_kwargs):
     startdir = os.getcwd()
     try:
         os.chdir(workdir)
-
         cores = int(os.getenv("SLURM_CPUS_ON_NODE", "1"))
-        with SnakemakeApi(
-            OutputSettings(
-                verbose=False,
-                show_failed_logs=True,
-            ),
-        ) as snakemake_api:
-            workflow_api = snakemake_api.workflow(
-                storage_settings=StorageSettings(),
-                resource_settings=ResourceSettings(cores, max_threads=cores),
-                snakefile=Path(snakefile),
-            )
-            dag_api = workflow_api.dag(DAGSettings(targets=[target]))
-            dag_api.summary()
-
-            # Go on by calling methods of the dag api.
-
-            # snakemake.logging.logger.setup_logfile()
-
-    except Exception as e:
-        print(os.getcwd())
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            return executor.submit(_get_job, target, snakefile, cores).result()
+    except Exception:
         os.chdir(startdir)
-        print(os.getcwd())
-        raise e
+        raise
 
-    job = workflow_api._workflow.persistence.dag.targetjobs.pop()
-    return job
 
 def get_jupyter_preamble(
     target, workdir="./", snakefile="workflow/Snakefile", **config_kwargs
 ):
-    os.chdir(workdir)
     job = get_job(target, workdir, snakefile, **config_kwargs)
     scriptdir = os.path.join(workdir, "workflow/scripts")
     notebook = snakemake.notebook.PythonJupyterNotebook(
