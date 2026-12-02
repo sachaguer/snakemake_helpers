@@ -12,9 +12,10 @@ from snakemake.api import (
     SnakemakeApi,
     StorageSettings,
 )
+from snakemake_interface_executor_plugins.utils import TargetSpec
 
 
-def _get_job(target, snakefile, cores):
+def _get_job(target, snakefile, cores, wildcards=None):
     with SnakemakeApi(
         OutputSettings(
             verbose=False,
@@ -26,7 +27,13 @@ def _get_job(target, snakefile, cores):
             resource_settings=ResourceSettings(cores, max_threads=cores),
             snakefile=Path(snakefile),
         )
-        dag_api = workflow_api.dag(DAGSettings(targets=[target]))
+        if wildcards is None:
+            dag_settings = DAGSettings(targets=[target])
+        else:
+            dag_settings = DAGSettings(
+                target_jobs=[TargetSpec(target, wildcards)]
+            )
+        dag_api = workflow_api.dag(dag_settings)
         dag_api.summary()
 
         # Go on by calling methods of the dag api.
@@ -36,22 +43,28 @@ def _get_job(target, snakefile, cores):
     return workflow_api._workflow.persistence.dag.targetjobs.pop()
 
 
-def get_job(target, workdir, snakefile, **config_kwargs):
+def get_job(target, workdir, snakefile, wildcards=None, **config_kwargs):
     startdir = os.getcwd()
     try:
         os.chdir(workdir)
         cores = int(os.getenv("SLURM_CPUS_ON_NODE", "1"))
         with ThreadPoolExecutor(max_workers=1) as executor:
-            return executor.submit(_get_job, target, snakefile, cores).result()
+            return executor.submit(
+                _get_job, target, snakefile, cores, wildcards
+            ).result()
     except Exception:
         os.chdir(startdir)
         raise
 
 
 def get_jupyter_preamble(
-    target, workdir="./", snakefile="workflow/Snakefile", **config_kwargs
+    target,
+    workdir="./",
+    snakefile="workflow/Snakefile",
+    wildcards=None,
+    **config_kwargs,
 ):
-    job = get_job(target, workdir, snakefile, **config_kwargs)
+    job = get_job(target, workdir, snakefile, wildcards, **config_kwargs)
     scriptdir = os.path.join(workdir, "workflow/scripts")
     notebook_class = snakemake.notebook.PythonJupyterNotebook
     notebook_kwargs = {}
@@ -90,8 +103,10 @@ def get_jupyter_preamble(
     return notebook.get_preamble()
 
 
-def snakemake_interactive(f, workdir="../../", snakefile="workflow/Snakefile", **config):
-    preamble = get_jupyter_preamble(f, workdir, snakefile, **config)
+def snakemake_interactive(
+    f, workdir="../../", snakefile="workflow/Snakefile", wildcards=None, **config
+):
+    preamble = get_jupyter_preamble(f, workdir, snakefile, wildcards, **config)
 
     d = {}
     exec(preamble, d)
