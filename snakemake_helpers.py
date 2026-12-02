@@ -1,0 +1,99 @@
+import os
+
+import nest_asyncio
+import snakemake
+
+nest_asyncio.apply()
+
+from pathlib import Path
+
+from snakemake.api import (
+    DAGSettings,
+    OutputSettings,
+    ResourceSettings,
+    SnakemakeApi,
+    StorageSettings,
+)
+
+
+def get_job(target, workdir, snakefile, **config_kwargs):
+    startdir = os.getcwd()
+    try:
+        os.chdir(workdir)
+
+        cores = int(os.getenv("SLURM_CPUS_ON_NODE", "1"))
+        with SnakemakeApi(
+            OutputSettings(
+                verbose=False,
+                show_failed_logs=True,
+            ),
+        ) as snakemake_api:
+            workflow_api = snakemake_api.workflow(
+                storage_settings=StorageSettings(),
+                resource_settings=ResourceSettings(cores, max_threads=cores),
+                snakefile=Path(snakefile),
+            )
+            dag_api = workflow_api.dag(DAGSettings(targets=[target]))
+            dag_api.summary()
+
+            # Go on by calling methods of the dag api.
+
+            # snakemake.logging.logger.setup_logfile()
+
+    except Exception as e:
+        print(os.getcwd())
+        os.chdir(startdir)
+        print(os.getcwd())
+        raise e
+
+    job = workflow_api._workflow.persistence.dag.targetjobs.pop()
+    return job
+
+def get_jupyter_preamble(
+    target, workdir="./", snakefile="workflow/Snakefile", **config_kwargs
+):
+    os.chdir(workdir)
+    job = get_job(target, workdir, snakefile, **config_kwargs)
+    scriptdir = os.path.join(workdir, "workflow/scripts")
+    notebook = snakemake.notebook.PythonJupyterNotebook(
+        snakemake.sourcecache.GenericSourceFile(
+            os.path.join("file://" + scriptdir, "foo.ipynb")
+        ),
+        None,
+        "foo",
+        scriptdir,
+        job.input,
+        job.output,
+        job.params,
+        job.wildcards,
+        int(os.getenv("SLURM_CPUS_ON_NODE", "1")),
+        job.resources,
+        job.log,
+        job.rule.workflow.config,
+        job.rule.name,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        True,
+        None,
+        None,
+        False,
+    )
+    return notebook.get_preamble()
+
+
+def snakemake_interactive(f, workdir=".", snakefile="workflow/Snakefile", **config):
+    preamble = get_jupyter_preamble(f, workdir, snakefile, **config)
+
+    d = {}
+    exec(preamble, d)
+    snakemake = d["snakemake"]
+
+    input, output = snakemake.input, snakemake.output
+    config, params = snakemake.config, snakemake.params
+
+    return snakemake
